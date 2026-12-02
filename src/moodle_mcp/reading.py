@@ -67,7 +67,8 @@ def _notebook(notebook: dict) -> str:
     return "\n\n".join(cells)
 
 
-def _file_text(url: str, year: int) -> tuple[str, str]:
+def _fetch(url: str, year: int):
+    """Download a pluginfile.php link. Returns (filename, content type, response)."""
     # browser links (pluginfile.php) need the web-service variant plus the token
     ws_url = re.sub(r"/(webservice/)?pluginfile\.php", "/webservice/pluginfile.php", url, count=1)
     response = _http.get(ws_url, params={"token": get_site(year).token}, follow_redirects=True)
@@ -76,6 +77,25 @@ def _file_text(url: str, year: int) -> tuple[str, str]:
     name = unquote(urlparse(url).path.rsplit("/", 1)[-1])
     if len(response.content) > MAX_BYTES:
         raise ValueError("File is larger than 25 MB; open it in the browser instead.")
+    return name, kind, response
+
+
+def download_file(url: str) -> tuple[str, str, bytes]:
+    """The original bytes of a course or assignment file (a pluginfile.php url from
+    get_course_contents or get_assignment). Returns (filename, content type, bytes)."""
+    year = _site_year(url)
+    if "pluginfile.php" not in urlparse(url).path:
+        raise ValueError("Pass a file url (…/pluginfile.php/…), e.g. from get_course_contents or get_assignment.")
+    name, kind, response = _fetch(url, year)
+    if kind == "application/json" and not name.endswith(".ipynb"):
+        data = response.json()
+        if isinstance(data, dict) and "error" in data:  # Moodle reports missing files / no access this way
+            raise MoodleError(data["error"])
+    return name, kind or "application/octet-stream", response.content
+
+
+def _file_text(url: str, year: int) -> tuple[str, str]:
+    name, kind, response = _fetch(url, year)
 
     if kind == "application/json":
         data = response.json()

@@ -122,6 +122,18 @@ summary: today's classes (Yedion) and what is due soon (Moodle). It is meant for
 `GET /<MCP_SECRET_PATH>/exams` lists the exams still ahead (Yedion's exam schedule, current and
 previous academic year) with a countdown; `days=<n>` limits how far ahead, `format=json` as above.
 
+## File downloads (e.g. for a chat bot)
+
+Also when hosted, two GETs return original files, so another app (e.g. a WhatsApp bot) can send them:
+
+- `GET /<MCP_SECRET_PATH>/files/moodle?url=<pluginfile url>`: a course or assignment file (exercise
+  sheet, slides, submitted or feedback file), unchanged. Only urls of your own Moodle site.
+- `GET /<MCP_SECRET_PATH>/files/exam-bank?course=&year=&semester=&moed=&lecturer=`: a past exam from
+  the exam bank as PDF (same parameters as `read_exam_bank_file`).
+
+Files are streamed from memory and never stored. Errors come back as plain text (400 bad input,
+502 Moodle / Yedion error).
+
 Like the MCP endpoint, the secret path is the only protection: keep the URL private.
 
 ## Tests

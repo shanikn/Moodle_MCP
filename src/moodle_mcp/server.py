@@ -370,7 +370,9 @@ def read_exam_bank_file(course: str, year: int, semester: int, moed: int, lectur
 
 def http_app(secret: str):
     """The ASGI app for hosting: /<secret>/mcp (the MCP endpoint), the OAuth addresses claude.ai
-    needs, and /<secret>/due and /<secret>/exams, plain GETs for iPhone Shortcuts. Every other path is a 404."""
+    needs, /<secret>/due and /<secret>/exams (plain GETs for iPhone Shortcuts) and
+    /<secret>/files/moodle and /<secret>/files/exam-bank (the original files, e.g. for a chat bot to
+    send). Every other path is a 404."""
     from starlette.concurrency import run_in_threadpool
     from starlette.requests import Request
     from starlette.responses import JSONResponse, PlainTextResponse
@@ -419,7 +421,45 @@ def http_app(secret: str):
         """GET /<secret>/exams?days=<n>&format=text|json (no days = every exam still ahead)"""
         return await answer(request, brief.upcoming_exams, days_param(request, None))
 
-    pages = {f"/{secret}/due": due, f"/{secret}/exams": exams_page}
+    def file_response(name: str, kind: str, data: bytes):
+        from urllib.parse import quote
+
+        from starlette.responses import Response
+        return Response(data, media_type=kind, headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}", "Cache-Control": "no-store"})
+
+    async def download(request: Request, build, *args):
+        """Run a file download off the event loop; errors become plain-text answers."""
+        try:
+            name, kind, data = await run_in_threadpool(build, *args)
+        except (MoodleError, RuniError, ValueError) as exc:
+            return PlainTextResponse(f"Error: {exc}", status_code=502 if isinstance(exc, (MoodleError, RuniError)) else 400)
+        except httpx.HTTPError as exc:
+            return PlainTextResponse(f"Could not reach the university: {type(exc).__name__}", status_code=502)
+        return file_response(name, kind, data)
+
+    def exam_bank_pdf(course: str, year: int, semester: int, moed: int, lecturer: str | None):
+        exam, pdf = exam_bank.open_file(course, year, semester, moed, lecturer)
+        return f"exam_{exam['course_number']}_{year}_s{semester}_moed{moed}.pdf", "application/pdf", pdf
+
+    async def moodle_file(request: Request):
+        """GET /<secret>/files/moodle?url=<pluginfile url>: the original course / assignment file"""
+        url = request.query_params.get("url")
+        if not url:
+            return PlainTextResponse("url is required", status_code=400)
+        return await download(request, reading.download_file, url)
+
+    async def exam_bank_file(request: Request):
+        """GET /<secret>/files/exam-bank?course=&year=&semester=&moed=&lecturer=: a past exam as PDF"""
+        q = request.query_params
+        try:
+            args = (q["course"], int(q["year"]), int(q["semester"]), int(q["moed"]), q.get("lecturer") or None)
+        except (KeyError, ValueError):
+            return PlainTextResponse("course, year, semester and moed (numbers) are required", status_code=400)
+        return await download(request, exam_bank_pdf, *args)
+
+    pages = {f"/{secret}/due": due, f"/{secret}/exams": exams_page,
+             f"/{secret}/files/moodle": moodle_file, f"/{secret}/files/exam-bank": exam_bank_file}
 
     async def app(scope, receive, send):
         if scope["type"] == "http" and oauth.handles(scope["path"]):
